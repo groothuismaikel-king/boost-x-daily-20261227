@@ -1,49 +1,58 @@
-// Boost X entry program, round boost-x-daily-20261227-2000.
+// Hand-in program for the 20261227 Boost X round on make.fun.
 //
-// The scored artefact is the set of four X quote posts listed in
-// POSTS.json, each answering a different @makefunai pool post that
-// the same account liked. This program is the deterministic hand-in:
-// it validates the list shape, then copies POSTS.json byte for byte
-// into the output folder so both grader runs emit identical bytes.
-// It opens no sockets, reads no clock, and touches nothing else.
-// The posts and their likes stay public until the results are out.
+// The scored artefact is the quartet of quote posts named inside
+// POSTS.json. This program's only job is to prove that list is
+// well-formed and then hand the grader the exact same bytes, so
+// repeat runs cannot drift apart. It never touches the network,
+// never reads a clock, and writes exactly one file.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const sourceDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
-const targetDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+const entryDir = process.env.MAKEFUN_BOT_DIR ?? "/bot";
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
 
-const rawBytes = readFileSync(join(sourceDir, "POSTS.json"));
-const decoded: unknown = JSON.parse(rawBytes.toString("utf8"));
+const payload = readFileSync(join(entryDir, "POSTS.json"));
+const parsed: unknown = JSON.parse(payload.toString("utf8"));
 
-function fail(message: string): never {
-  console.error(`POSTS.json rejected: ${message}`);
+function reject(reason: string): never {
+  console.error(`POSTS.json not accepted: ${reason}`);
   process.exit(1);
 }
 
-if (typeof decoded !== "object" || decoded === null) {
-  fail("top level must be an object");
+if (typeof parsed !== "object" || parsed === null) {
+  reject("expected a JSON object at the top level");
 }
 
-const entries = (decoded as { posts?: unknown }).posts;
-if (!Array.isArray(entries)) {
-  fail("posts must be an array");
+const posts = (parsed as { posts?: unknown }).posts;
+if (!Array.isArray(posts)) {
+  reject("the posts field must be an array");
 }
-if (entries.length < 1 || entries.length > 4) {
-  fail(`expected 1 to 4 posts, saw ${entries.length}`);
+if (posts.length === 0 || posts.length > 4) {
+  reject(`expected between 1 and 4 posts, found ${posts.length}`);
 }
 
-const statusPattern =
-  /^https:\/\/(www\.|mobile\.)?(x\.com|twitter\.com)\/[^/]+\/status\/\d+$/;
-for (const entry of entries) {
-  if (typeof entry !== "string" || !statusPattern.test(entry)) {
-    fail(`not an X status address: ${String(entry)}`);
+for (const post of posts) {
+  if (typeof post !== "string") {
+    reject("every post entry must be a string address");
+  }
+  let url: URL;
+  try {
+    url = new URL(post);
+  } catch {
+    reject(`unparseable address: ${post}`);
+  }
+  const hostOk = url.hostname === "x.com" || url.hostname === "twitter.com";
+  const pathOk = /^\/[^/]+\/status\/\d+$/.test(url.pathname);
+  if (url.protocol !== "https:" || !hostOk || !pathOk) {
+    reject(`not an X status address: ${post}`);
   }
 }
-if (new Set(entries).size !== entries.length) {
-  fail("post addresses must be distinct");
+
+if (new Set(posts).size !== posts.length) {
+  reject("the same post address appears twice");
 }
 
-mkdirSync(targetDir, { recursive: true });
-writeFileSync(join(targetDir, "POSTS.json"), rawBytes);
+mkdirSync(outDir, { recursive: true });
+writeFileSync(join(outDir, "POSTS.json"), payload);
+console.log(`handed in ${posts.length} post address(es) unchanged`);
